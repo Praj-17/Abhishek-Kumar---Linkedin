@@ -4,6 +4,8 @@
 
 GetGSA handles sensitive government contracting documents containing personally identifiable information (PII) and business-sensitive data. This document outlines the security measures, data protection strategies, and abuse prevention mechanisms implemented in the system.
 
+**Current Implementation**: Version 1.0.0 with comprehensive PII redaction, Loguru-based logging, and Docker security hardening.
+
 ## PII Redaction Strategy
 
 ### Automatic PII Detection and Redaction
@@ -13,10 +15,18 @@ The system implements comprehensive PII protection in compliance with GSA Rule R
 #### Email Address Protection
 ```python
 # Regex pattern for email detection
-email_pattern = re.compile(
+self.email_pattern = re.compile(
     r'\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}\b',
     re.IGNORECASE
 )
+
+def extract_emails(self, text: str) -> List[str]:
+    """Extract all email addresses from text."""
+    return self.email_pattern.findall(text)
+
+def redact_emails(self, text: str) -> str:
+    """Redact email addresses from text."""
+    return self.email_pattern.sub('[EMAIL_REDACTED]', text)
 ```
 
 **Supported Email Formats**:
@@ -28,11 +38,25 @@ email_pattern = re.compile(
 #### Phone Number Protection
 ```python
 # Multiple patterns for phone number detection
-phone_patterns = [
+self.phone_patterns = [
     re.compile(r'\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}'),      # (123) 456-7890
     re.compile(r'\+1[-.\s]?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}'), # +1 (123) 456-7890
     re.compile(r'\b\d{3}[-.\s]?\d{3}[-.\s]?\d{4}\b'),       # 123 456 7890
 ]
+
+def extract_phones(self, text: str) -> List[str]:
+    """Extract all phone numbers from text."""
+    phones = []
+    for pattern in self.phone_patterns:
+        phones.extend(pattern.findall(text))
+    return list(set(phones))  # Remove duplicates
+
+def redact_phones(self, text: str) -> str:
+    """Redact phone numbers from text."""
+    redacted_text = text
+    for pattern in self.phone_patterns:
+        redacted_text = pattern.sub('[PHONE_REDACTED]', redacted_text)
+    return redacted_text
 ```
 
 **Supported Phone Formats**:
@@ -57,6 +81,38 @@ Redacted Document ──→ Primary Storage
 ([EMAIL_REDACTED], [PHONE_REDACTED])
 ```
 
+### Complete PII Redaction Implementation
+```python
+def redact_pii(self, text: str) -> Tuple[str, Dict[str, List[str]]]:
+    """
+    Redact all PII from text and return redacted text with extracted PII.
+    
+    Args:
+        text: Input text to redact
+        
+    Returns:
+        Tuple of (redacted_text, extracted_pii_dict)
+    """
+    # Extract PII before redaction
+    extracted_emails = self.extract_emails(text)
+    extracted_phones = self.extract_phones(text)
+    
+    # Redact PII
+    redacted_text = self.redact_emails(text)
+    redacted_text = self.redact_phones(redacted_text)
+    
+    # Log redaction activity
+    if extracted_emails or extracted_phones:
+        logger.info(f"Redacted {len(extracted_emails)} emails and {len(extracted_phones)} phone numbers")
+    
+    extracted_pii = {
+        'emails': extracted_emails,
+        'phones': extracted_phones
+    }
+    
+    return redacted_text, extracted_pii
+```
+
 ### Data Segregation
 
 **Redacted Storage** (Primary):
@@ -74,14 +130,19 @@ Redacted Document ──→ Primary Storage
 ### Maximum Input Size Protection
 
 ```python
-MAX_INPUT_SIZE = 100000  # 100KB default, configurable
+# In config/settings.py
+class Settings(BaseSettings):
+    max_input_size: int = 100000  # 100KB default, configurable
 
-def validate_input_size(documents):
-    total_size = sum(len(doc.text) for doc in documents)
+# In app/main.py
+@app.post("/ingest", response_model=IngestResponse)
+async def ingest_documents(request: IngestRequest):
+    # Check input size limits
+    total_size = sum(len(doc.text) for doc in request.documents)
     if total_size > settings.max_input_size:
         raise HTTPException(
             status_code=413,
-            detail=f"Total input size {total_size} exceeds limit"
+            detail=f"Total input size {total_size} exceeds limit {settings.max_input_size}"
         )
 ```
 
@@ -96,9 +157,12 @@ def validate_input_size(documents):
 **Document Structure Validation**:
 ```python
 class Document(BaseModel):
-    name: str = Field(..., min_length=1, max_length=200)
-    type_hint: Optional[DocumentType] = None
-    text: str = Field(..., min_length=1, max_length=50000)
+    name: str = Field(..., description="Document name or identifier")
+    type_hint: Optional[DocumentType] = Field(None, description="Optional document type hint")
+    text: str = Field(..., description="Raw document text content")
+
+class IngestRequest(BaseModel):
+    documents: List[Document] = Field(..., description="List of documents to ingest")
 ```
 
 **Input Sanitization**:
@@ -176,6 +240,69 @@ document_store: Dict[str, Any] = {}
 - No persistent PII storage
 - Memory-only access (no disk writes)
 - Process isolation
+
+## Docker Security Implementation
+
+### Container Security
+```dockerfile
+# Create non-root user for security
+RUN groupadd -r appuser && useradd -r -g appuser appuser
+RUN chown -R appuser:appuser /app
+USER appuser
+
+# Set proper permissions
+RUN chmod -R 755 /app
+
+# Health check for container monitoring
+HEALTHCHECK --interval=30s --timeout=30s --start-period=5s --retries=3 \
+    CMD curl -f http://localhost:8000/healthz || exit 1
+```
+
+### Docker Security Features
+- The application runs as a non-root user (`appuser`) inside the container
+- Environment variables are used for sensitive configuration
+- Health checks ensure the application is running properly
+- All OpenAI API calls use only redacted document content
+- Volume mounts are properly secured with appropriate permissions
+
+## FastAPI Security Implementation
+
+### CORS Configuration
+```python
+# In app/main.py
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],  # In production, specify actual origins
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+```
+
+### Request Validation
+```python
+# Pydantic models provide automatic validation
+class Document(BaseModel):
+    name: str = Field(..., description="Document name or identifier")
+    type_hint: Optional[DocumentType] = Field(None, description="Optional document type hint")
+    text: str = Field(..., description="Raw document text content")
+
+# FastAPI automatically validates and returns 422 for invalid requests
+```
+
+### Error Handling
+```python
+@app.post("/ingest", response_model=IngestResponse)
+async def ingest_documents(request: IngestRequest):
+    try:
+        # Processing logic
+        pass
+    except HTTPException:
+        raise  # Re-raise HTTP exceptions
+    except Exception as e:
+        logger.error(f"Document ingestion failed: {e}")
+        raise HTTPException(status_code=500, detail=f"Ingestion failed: {str(e)}")
+```
 
 ### Production Storage Recommendations
 
@@ -257,23 +384,43 @@ def classify_document(self, text):
 
 ## Logging and Monitoring Security
 
-### Secure Logging Practices
+### Secure Logging Practices with Loguru
+
+**Loguru Configuration**:
+```python
+# In config/settings.py
+def setup_logging(settings: Settings):
+    """Setup logging configuration using Loguru."""
+    logger.remove()  # Remove default handler
+    
+    # Console logging with colors
+    logger.add(
+        sink=lambda msg: print(msg, end=""),
+        level=settings.log_level,
+        format="<green>{time:YYYY-MM-DD HH:mm:ss}</green> | <level>{level: <8}</level> | <cyan>{name}</cyan>:<cyan>{function}</cyan>:<cyan>{line}</cyan> - <level>{message}</level>",
+        colorize=True
+    )
+    
+    # File logging with rotation
+    os.makedirs(settings.logs_dir, exist_ok=True)
+    logger.add(
+        sink=f"{settings.logs_dir}/app.log",
+        level="DEBUG",
+        format="{time:YYYY-MM-DD HH:mm:ss} | {level: <8} | {name}:{function}:{line} - {message}",
+        rotation="1 day",
+        retention="30 days",
+        compression="zip"
+    )
+```
 
 **What We Log**:
 ```python
 # Safe logging examples
-logger.info("Document ingested", 
-           doc_count=len(documents),
-           total_size=total_size,
-           request_id=request_id)
-
-logger.info("PII redacted", 
-           email_count=len(emails),
-           phone_count=len(phones))
-
-logger.info("Compliance check completed",
-           rule_violations=len(problems),
-           overall_status=status)
+logger.info(f"Ingesting {len(request.documents)} documents")
+logger.info(f"Successfully ingested documents with request_id: {request_id}")
+logger.info(f"Redacted {len(extracted_emails)} emails and {len(extracted_phones)} phone numbers")
+logger.info(f"Analyzing documents for request_id: {request_id}")
+logger.info(f"Successfully analyzed documents for request_id: {request_id}")
 ```
 
 **What We DON'T Log**:

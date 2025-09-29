@@ -4,6 +4,10 @@
 
 GetGSA is a FastAPI-based microservice that processes GSA contracting documents using AI classification, RAG-based compliance checking, and automated report generation. The system is designed for scalability, security, and extensibility.
 
+**Current Version**: 1.0.0  
+**Tech Stack**: FastAPI, OpenAI GPT, Sentence Transformers, Loguru, Docker  
+**Project Structure**: Modular design with services, models, and configuration separation
+
 ## Architecture Diagrams
 
 ### High-Level Data Flow
@@ -92,43 +96,60 @@ GetGSA is a FastAPI-based microservice that processes GSA contracting documents 
   - Request validation using Pydantic models
   - CORS middleware for browser compatibility
   - Rate limiting and input size validation
-  - Error handling and logging
+  - Error handling and logging with Loguru
   - Static file serving for UI
+  - Health check endpoints
+  - Async lifespan management
 
 ### 2. AI Services (`app/services/ai_service.py`)
 - **Purpose**: OpenAI integration and intelligent processing
 - **Key Features**:
-  - Document classification using GPT
-  - Field extraction with regex and AI
-  - NAICS to SIN code mapping
-  - Negotiation brief generation
+  - Document classification using GPT with structured JSON responses
+  - LLM-based field extraction for profiles, past performance, and pricing
+  - NAICS to SIN code mapping (R2 compliance)
+  - Negotiation brief generation with RAG context
   - Client email draft creation
+  - Comprehensive compliance checking against GSA rules (R1-R5)
 - **Abstention Policy**: Returns "unknown" type and low confidence when uncertain
+- **Error Handling**: Graceful fallbacks with detailed logging
 
 ### 3. RAG Service (`app/services/rag_service.py`)
 - **Purpose**: Retrieval-Augmented Generation for policy compliance
 - **Components**:
-  - Vector store using Sentence Transformers
-  - GSA Rules Pack (R1-R5) embedding
-  - Similarity search for rule retrieval
-  - Index persistence and loading
+  - Vector store using OpenAI text-embedding-3-small model
+  - GSA Rules Pack (R1-R5) embedding with persistence
+  - Cosine similarity search for rule retrieval
+  - Index persistence and loading with pickle
+  - Rule citation tracking
 - **Scaling**: Can easily add new rule packs without code changes
+- **Performance**: Cached embeddings with automatic index rebuilding
 
 ### 4. PII Redaction Service (`app/services/pii_redaction.py`)
 - **Purpose**: Secure handling of personally identifiable information
 - **Features**:
-  - Email pattern detection and redaction
-  - Phone number pattern detection (multiple formats)
-  - Extracted PII storage for analysis
-  - Compliance with R5 requirements
+  - Email pattern detection and redaction with comprehensive regex
+  - Phone number pattern detection (multiple formats: (123) 456-7890, +1-555-123-4567, etc.)
+  - Extracted PII storage for analysis and audit trails
+  - Compliance with R5 requirements (Submission Hygiene)
+  - Structured PII metadata extraction
 
-### 5. Document Processing Pipeline
+### 5. Configuration Management (`config/settings.py`)
+- **Purpose**: Centralized application configuration
+- **Features**:
+  - Pydantic-based settings with environment variable support
+  - OpenAI API configuration with model selection
+  - Security settings (input size limits, rate limiting)
+  - Logging configuration with Loguru
+  - Storage paths and RAG parameters
+  - Development vs. production environment handling
+
+### 6. Document Processing Pipeline
 ```
 Input Docs → Classification → PII Redaction → Storage
                     ↓
-                Field Extraction
+                Field Extraction (LLM-based)
                     ↓
-             RAG Compliance Check
+             RAG Compliance Check (R1-R5)
                     ↓
         Brief/Email Generation → Output
 ```
@@ -136,10 +157,13 @@ Input Docs → Classification → PII Redaction → Storage
 ## Scaling Strategy (10 → 1,000 customers)
 
 ### Current Architecture (Demo)
-- In-memory document storage
-- Single-process FastAPI server
-- Synchronous processing
-- Local vector store
+- In-memory document storage with request ID tracking
+- Single-process FastAPI server with async support
+- LLM-based processing with OpenAI GPT-3.5-turbo
+- Local vector store with pickle persistence
+- Loguru-based structured logging
+- Docker containerization with health checks
+- Nginx reverse proxy for production deployments
 
 ### Scaling Phase 1 (10-100 customers)
 ```
@@ -318,10 +342,11 @@ Raw Document → PII Detection → Extraction → Redaction → Secure Storage
 ## Performance Characteristics
 
 ### Current Performance Profile
-- **Document Ingestion**: ~500ms per document (including AI classification)
-- **Compliance Analysis**: ~1-2s (including RAG retrieval and brief generation)
-- **Memory Usage**: ~100MB base + 50MB per vector index
-- **Concurrent Users**: 10-20 (single process)
+- **Document Ingestion**: ~800ms per document (including AI classification and PII redaction)
+- **Compliance Analysis**: ~2-3s (including RAG retrieval, field extraction, and brief generation)
+- **Memory Usage**: ~150MB base + 25MB for vector index (text-embedding-3-small)
+- **Concurrent Users**: 5-10 (single process, OpenAI rate limits)
+- **API Response Time**: ~100-200ms for health checks, ~3-5s for full analysis
 
 ### Optimization Opportunities
 
@@ -363,13 +388,25 @@ Raw Document → PII Detection → Extraction → Redaction → Secure Storage
 
 ### Logging Strategy
 
-Using Loguru with structured logging:
+Using Loguru with structured logging and dual output:
 ```python
-logger.info("Document processed", 
-           doc_id=doc_id, 
-           type=doc_type, 
-           confidence=confidence,
-           processing_time=elapsed_time)
+# Console logging with colors
+logger.add(
+    sink=lambda msg: print(msg, end=""),
+    level=settings.log_level,
+    format="<green>{time:YYYY-MM-DD HH:mm:ss}</green> | <level>{level: <8}</level> | <cyan>{name}</cyan>:<cyan>{function}</cyan>:<cyan>{line}</cyan> - <level>{message}</level>",
+    colorize=True
+)
+
+# File logging with rotation
+logger.add(
+    sink=f"{settings.logs_dir}/app.log",
+    level="DEBUG",
+    format="{time:YYYY-MM-DD HH:mm:ss} | {level: <8} | {name}:{function}:{line} - {message}",
+    rotation="1 day",
+    retention="30 days",
+    compression="zip"
+)
 ```
 
 ## Future Enhancements

@@ -2,13 +2,17 @@
 
 ## Overview
 
-This document details the prompts, reasoning strategies, and abstention policies used in GetGSA's AI-powered document processing system. The system uses OpenAI's GPT models for classification, field extraction, and report generation with built-in safeguards against hallucination.
+This document details the prompts, reasoning strategies, and abstention policies used in GetGSA's AI-powered document processing system. The system uses OpenAI's GPT-3.5-turbo for classification, field extraction, and report generation with built-in safeguards against hallucination.
+
+**Current Implementation**: Structured JSON responses with temperature controls and comprehensive error handling.
 
 ## AI Integration Points
 
 ### 1. Document Classification
-### 2. Negotiation Brief Generation  
-### 3. Client Email Generation
+### 2. Field Extraction (LLM-based)
+### 3. Policy Compliance Checking
+### 4. Negotiation Brief Generation  
+### 5. Client Email Generation
 
 ## Document Classification
 
@@ -43,7 +47,174 @@ If you're uncertain, use "unknown" and low confidence.
 
 ### System Message
 ```
-You are a document classifier for GSA contracting documents. Be precise and conservative with confidence scores.
+You are a document classifier for GSA contracting documents. Be precise and conservative with confidence scores. Always respond with valid JSON.
+```
+
+### API Configuration
+```python
+response = self.client.chat.completions.create(
+    model=self.settings.openai_model,
+    messages=[
+        {"role": "system", "content": "You are a document classifier for GSA contracting documents. Be precise and conservative with confidence scores. Always respond with valid JSON."},
+        {"role": "user", "content": prompt}
+    ],
+    temperature=0.1,
+    max_tokens=200,
+    response_format={"type": "json_object"}
+)
+```
+
+## Field Extraction (LLM-based)
+
+### Purpose
+Extract structured data from classified documents using specialized prompts for each document type.
+
+### Profile Field Extraction
+```python
+prompt = f"""
+Extract structured data from this company profile document. Return JSON format.
+
+Document text:
+{text}
+
+Extract these fields (return null if not found):
+- company_name: Company name
+- uei: UEI code (should be 12 characters)
+- duns: DUNS number (should be 9 digits)
+- naics_codes: Array of NAICS codes (6-digit numbers)
+- poc_name: Point of contact name
+- poc_email: Point of contact email
+- poc_phone: Point of contact phone number
+- address: Company address
+- sam_status: SAM.gov registration status (registered/not registered)
+
+Return JSON format:
+{{
+    "company_name": "string or null",
+    "uei": "string or null",
+    "duns": "string or null", 
+    "naics_codes": ["array", "of", "codes"] or [],
+    "poc_name": "string or null",
+    "poc_email": "string or null",
+    "poc_phone": "string or null",
+    "address": "string or null",
+    "sam_status": "string or null"
+}}
+
+Be precise with data formats. If UEI is not exactly 12 characters or DUNS not 9 digits, return null.
+"""
+```
+
+**API Configuration**:
+```python
+temperature=0.0,  # Deterministic for data extraction
+max_tokens=500,
+response_format={"type": "json_object"}
+```
+
+### Past Performance Field Extraction
+```python
+prompt = f"""
+Extract structured past performance data from this document. Return JSON format.
+
+Document text:
+{text}
+
+Find all past performance records and extract these fields for each:
+- customer: Customer/client name
+- contract: Contract title/description  
+- value: Contract value as integer (remove $ and commas)
+- period: Contract period/dates
+- contact_name: Customer contact person name
+- contact_email: Customer contact email
+
+Return JSON format:
+{{
+    "past_performances": [
+        {{
+            "customer": "string or null",
+            "contract": "string or null", 
+            "value": number or null,
+            "period": "string or null",
+            "contact_name": "string or null",
+            "contact_email": "string or null"
+        }}
+    ]
+}}
+
+Extract ALL past performance records found. Convert values like "$82,500" to 82500.
+If no past performance records found, return empty array.
+"""
+```
+
+### Pricing Field Extraction
+```python
+prompt = f"""
+Extract structured pricing data from this document. Return JSON format.
+
+Document text:
+{text}
+
+Find all labor categories/pricing rows and extract these fields for each:
+- category: Labor category name/title
+- rate: Rate/price (extract numeric value)
+- unit: Unit of measurement (Hour, Day, etc.)
+
+Return JSON format:
+{{
+    "labor_categories": [
+        {{
+            "category": "string or null",
+            "rate": "string or null",
+            "unit": "string or null"
+        }}
+    ]
+}}
+
+Extract ALL pricing rows found. Look for patterns like:
+- "Senior Developer, 185, Hour"
+- "Project Manager: $165/Hour" 
+- Any tabular or structured pricing data
+
+If no pricing data found, return empty array.
+"""
+```
+
+## Policy Compliance Checking
+
+### Purpose
+Systematically check extracted fields against GSA rules (R1-R5) to generate compliance checklists.
+
+### Rule-Based Compliance Logic
+```python
+def _check_rule_compliance(self, rule: Dict, fields: ExtractedFields) -> Tuple[ChecklistItem, List[str]]:
+    """Check compliance for a specific rule."""
+    rule_id = rule['rule_id']
+    problems = []
+    status = True
+    evidence = ""
+    
+    if rule_id == "R1":  # Identity & Registry
+        requirement = "UEI (12 chars), DUNS (9 digits), active SAM.gov registration, valid POC email and phone"
+        
+        if not fields.uei or len(fields.uei) != 12:
+            problems.append("missing_uei")
+            status = False
+        
+        if not fields.duns or len(fields.duns) != 9:
+            problems.append("missing_duns")
+            status = False
+        
+        # ... additional R1 checks
+    
+    elif rule_id == "R3":  # Past Performance
+        requirement = "At least 1 past performance ≥ $25,000 within last 36 months"
+        
+        qualifying_pp = [pp for pp in fields.past_performances if pp.get('value', 0) >= 25000]
+        
+        if not qualifying_pp:
+            problems.append("past_performance_min_value_not_met")
+            status = False
 ```
 
 ### Abstention Strategy
@@ -51,6 +222,7 @@ You are a document classifier for GSA contracting documents. Be precise and cons
 - **Unknown Category**: Used when document type is unclear or mixed
 - **Low Confidence Threshold**: < 0.7 confidence suggests manual review needed
 - **Content Limits**: Only first 2000 characters analyzed to prevent token overuse
+- **Rule Compliance**: Binary pass/fail with specific problem identification
 
 ### Example Classifications
 
@@ -100,10 +272,24 @@ Be direct and actionable for contract negotiations.
 """
 ```
 
-### System Message
+### API Configuration
+```python
+response = self.client.chat.completions.create(
+    model=self.settings.openai_model,
+    messages=[
+        {"role": "system", "content": "You are a GSA contracting specialist preparing for vendor negotiations. Be concise and focus on actionable insights."},
+        {"role": "user", "content": prompt}
+    ],
+    temperature=0.3,
+    max_tokens=500
+)
 ```
-You are a GSA contracting specialist preparing for vendor negotiations. Be concise and focus on actionable insights.
-```
+
+### Current Implementation Features
+- **RAG Context Integration**: Uses retrieved GSA rules for context
+- **Problem Summary**: Automatically summarizes compliance issues
+- **Evidence-Based**: Cites specific rule violations with evidence
+- **Actionable Focus**: Emphasizes negotiation strategy and next steps
 
 ### Output Strategy
 - **Professional Tone**: Formal but readable business language
@@ -148,10 +334,53 @@ Use a standard business email format with subject line.
 """
 ```
 
-### System Message
+### API Configuration
+```python
+response = self.client.chat.completions.create(
+    model=self.settings.openai_model,
+    messages=[
+        {"role": "system", "content": "You are a GSA contracting officer writing professional correspondence to vendors."},
+        {"role": "user", "content": prompt}
+    ],
+    temperature=0.2,
+    max_tokens=300
+)
 ```
-You are a GSA contracting officer writing professional correspondence to vendors.
+
+### Current Implementation Features
+- **Automated Problem Detection**: Extracts missing items from compliance checklist
+- **Professional Tone**: Consistent with government contracting standards
+- **Clear Action Items**: Specific requirements and timelines
+- **Error Handling**: Graceful fallback for generation failures
+
+## Error Handling and Fallbacks
+
+### JSON Parsing Failures
+```python
+try:
+    result = json.loads(content)
+    doc_type = DocumentType(result["type"])
+    confidence = float(result["confidence"])
+except json.JSONDecodeError as e:
+    logger.error(f"JSON parsing failed for document '{document_name}': {e}")
+    return DocumentType.UNKNOWN, 0.0
 ```
+
+### OpenAI API Failures
+```python
+try:
+    response = self.client.chat.completions.create(...)
+    return process_result(response)
+except Exception as e:
+    logger.error(f"AI service failed: {e}")
+    return fallback_response()
+```
+
+### Fallback Strategies
+- **Classification**: Return "unknown" type with 0.0 confidence
+- **Field Extraction**: Return empty/null values for missing fields
+- **Brief Generation**: Return "Brief generation failed - manual review required"
+- **Email Generation**: Return "Email generation failed - manual draft required"
 
 ### Output Guidelines
 - **Professional Courtesy**: Warm but businesslike tone
@@ -244,6 +473,15 @@ except Exception as e:
 temperature=0.1          # Minimize randomness
 max_tokens=200          # Limit response length
 model="gpt-3.5-turbo"   # Cost-effective for structured tasks
+response_format={"type": "json_object"}  # Ensure structured output
+```
+
+### Field Extraction (Deterministic)
+```python
+temperature=0.0          # Completely deterministic for data extraction
+max_tokens=500-800      # Sufficient for structured field extraction
+model="gpt-3.5-turbo"   # Reliable for structured data
+response_format={"type": "json_object"}  # Structured output required
 ```
 
 ### Brief Generation (Balanced)
@@ -258,6 +496,12 @@ model="gpt-3.5-turbo"   # Good balance of cost and quality
 temperature=0.2          # Consistent professional tone
 max_tokens=300          # Concise business correspondence
 model="gpt-3.5-turbo"   # Reliable for business writing
+```
+
+### Embedding Model (RAG)
+```python
+model="text-embedding-3-small"  # 1536 dimensions, cost-effective
+dimensions=1536                 # Standard embedding size
 ```
 
 ## Prompt Engineering Best Practices
