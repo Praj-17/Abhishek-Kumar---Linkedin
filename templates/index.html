@@ -1,0 +1,634 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GetGSA - AI + RAG Document Processor</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+            line-height: 1.6;
+            color: #333;
+            background-color: #f5f5f5;
+        }
+
+        .container {
+            max-width: 1400px;
+            margin: 0 auto;
+            padding: 20px;
+        }
+
+        .header {
+            text-align: center;
+            margin-bottom: 30px;
+            background: white;
+            padding: 20px;
+            border-radius: 8px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        }
+
+        .header h1 {
+            color: #2c3e50;
+            margin-bottom: 10px;
+        }
+
+        .header p {
+            color: #666;
+            font-size: 16px;
+        }
+
+        .main-content {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 20px;
+            min-height: 70vh;
+        }
+
+        .panel {
+            background: white;
+            border-radius: 8px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+            overflow: hidden;
+        }
+
+        .panel-header {
+            background: #3498db;
+            color: white;
+            padding: 15px 20px;
+            font-weight: 600;
+            font-size: 18px;
+        }
+
+        .panel-content {
+            padding: 20px;
+            height: calc(100% - 60px);
+            overflow-y: auto;
+        }
+
+        .input-section {
+            margin-bottom: 20px;
+        }
+
+        .input-section label {
+            display: block;
+            margin-bottom: 8px;
+            font-weight: 500;
+            color: #333;
+        }
+
+        .document-input {
+            margin-bottom: 15px;
+            padding: 15px;
+            border: 1px solid #ddd;
+            border-radius: 6px;
+            background: #f9f9f9;
+        }
+
+        .document-input input, .document-input select, .document-input textarea {
+            width: 100%;
+            padding: 8px 12px;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            font-size: 14px;
+            margin-bottom: 8px;
+        }
+
+        .document-input textarea {
+            min-height: 120px;
+            resize: vertical;
+            font-family: 'Courier New', monospace;
+        }
+
+        .button {
+            background: #3498db;
+            color: white;
+            border: none;
+            padding: 12px 20px;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 14px;
+            font-weight: 500;
+            transition: background-color 0.2s;
+            margin-right: 10px;
+            margin-bottom: 10px;
+        }
+
+        .button:hover {
+            background: #2980b9;
+        }
+
+        .button:disabled {
+            background: #bdc3c7;
+            cursor: not-allowed;
+        }
+
+        .button.secondary {
+            background: #95a5a6;
+        }
+
+        .button.secondary:hover {
+            background: #7f8c8d;
+        }
+
+        .sample-docs {
+            margin-top: 15px;
+        }
+
+        .sample-doc {
+            background: #e8f4f8;
+            border: 1px solid #3498db;
+            border-radius: 4px;
+            padding: 10px;
+            margin-bottom: 10px;
+            cursor: pointer;
+            transition: background-color 0.2s;
+        }
+
+        .sample-doc:hover {
+            background: #d4e6f1;
+        }
+
+        .sample-doc h4 {
+            color: #2c3e50;
+            margin-bottom: 5px;
+        }
+
+        .sample-doc p {
+            color: #666;
+            font-size: 12px;
+        }
+
+        .results-section {
+            margin-bottom: 20px;
+        }
+
+        .results-section h3 {
+            color: #2c3e50;
+            margin-bottom: 10px;
+            padding-bottom: 5px;
+            border-bottom: 2px solid #3498db;
+        }
+
+        .checklist-item {
+            margin-bottom: 10px;
+            padding: 10px;
+            border-radius: 4px;
+            border-left: 4px solid #3498db;
+        }
+
+        .checklist-item.passed {
+            background: #d5f4e6;
+            border-left-color: #27ae60;
+        }
+
+        .checklist-item.failed {
+            background: #fadbd8;
+            border-left-color: #e74c3c;
+        }
+
+        .status-badge {
+            display: inline-block;
+            padding: 2px 8px;
+            border-radius: 12px;
+            font-size: 12px;
+            font-weight: 500;
+            color: white;
+        }
+
+        .status-badge.passed {
+            background: #27ae60;
+        }
+
+        .status-badge.failed {
+            background: #e74c3c;
+        }
+
+        .citation {
+            font-size: 11px;
+            color: #666;
+            font-style: italic;
+            margin-top: 5px;
+        }
+
+        .loading {
+            text-align: center;
+            padding: 40px;
+            color: #666;
+        }
+
+        .loading::after {
+            content: '';
+            display: inline-block;
+            width: 20px;
+            height: 20px;
+            border: 2px solid #3498db;
+            border-radius: 50%;
+            border-top-color: transparent;
+            animation: spin 1s linear infinite;
+            margin-left: 10px;
+        }
+
+        @keyframes spin {
+            to { transform: rotate(360deg); }
+        }
+
+        .error {
+            background: #fadbd8;
+            color: #c0392b;
+            padding: 15px;
+            border-radius: 4px;
+            margin-bottom: 15px;
+            border-left: 4px solid #e74c3c;
+        }
+
+        .success {
+            background: #d5f4e6;
+            color: #196f3d;
+            padding: 15px;
+            border-radius: 4px;
+            margin-bottom: 15px;
+            border-left: 4px solid #27ae60;
+        }
+
+        @media (max-width: 768px) {
+            .main-content {
+                grid-template-columns: 1fr;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>GetGSA: AI + RAG Document Processor</h1>
+            <p>Intelligent GSA document classification, compliance checking, and policy analysis</p>
+        </div>
+
+        <div class="main-content">
+            <!-- Input Panel -->
+            <div class="panel">
+                <div class="panel-header">
+                    📄 Document Input
+                </div>
+                <div class="panel-content">
+                    <div class="input-section">
+                        <div id="documents-container">
+                            <div class="document-input" data-doc-index="0">
+                                <label>Document Name:</label>
+                                <input type="text" class="doc-name" placeholder="e.g., Company Profile">
+                                
+                                <label>Type Hint (optional):</label>
+                                <select class="doc-type">
+                                    <option value="">Auto-detect</option>
+                                    <option value="profile">Company Profile</option>
+                                    <option value="past_performance">Past Performance</option>
+                                    <option value="pricing">Pricing Sheet</option>
+                                </select>
+                                
+                                <label>Document Text:</label>
+                                <textarea class="doc-text" placeholder="Paste document content here..."></textarea>
+                            </div>
+                        </div>
+                        
+                        <button type="button" class="button secondary" onclick="addDocument()">+ Add Document</button>
+                        <button type="button" class="button secondary" onclick="removeDocument()">- Remove Document</button>
+                        <br>
+                        <button type="button" class="button" onclick="ingestDocuments()" id="ingest-btn">
+                            📥 Ingest Documents
+                        </button>
+                        <button type="button" class="button" onclick="analyzeDocuments()" id="analyze-btn" disabled>
+                            🔍 Analyze & Check Compliance
+                        </button>
+                    </div>
+
+                    <div class="sample-docs">
+                        <h4>Sample Documents:</h4>
+                        <div class="sample-doc" onclick="loadSampleData()">
+                            <h4>Load Sample GSA Submission</h4>
+                            <p>Company profile, past performance, and pricing data</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Results Panel -->
+            <div class="panel">
+                <div class="panel-header">
+                    📊 Analysis Results
+                </div>
+                <div class="panel-content" id="results-content">
+                    <p style="text-align: center; color: #666; padding: 40px;">
+                        Upload and ingest documents to see analysis results here.
+                    </p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let currentRequestId = null;
+        let documentCount = 1;
+
+        function addDocument() {
+            const container = document.getElementById('documents-container');
+            const newDoc = document.createElement('div');
+            newDoc.className = 'document-input';
+            newDoc.setAttribute('data-doc-index', documentCount);
+            newDoc.innerHTML = `
+                <label>Document Name:</label>
+                <input type="text" class="doc-name" placeholder="e.g., Document ${documentCount + 1}">
+                
+                <label>Type Hint (optional):</label>
+                <select class="doc-type">
+                    <option value="">Auto-detect</option>
+                    <option value="profile">Company Profile</option>
+                    <option value="past_performance">Past Performance</option>
+                    <option value="pricing">Pricing Sheet</option>
+                </select>
+                
+                <label>Document Text:</label>
+                <textarea class="doc-text" placeholder="Paste document content here..."></textarea>
+            `;
+            container.appendChild(newDoc);
+            documentCount++;
+        }
+
+        function removeDocument() {
+            const container = document.getElementById('documents-container');
+            const docs = container.querySelectorAll('.document-input');
+            if (docs.length > 1) {
+                container.removeChild(docs[docs.length - 1]);
+                documentCount--;
+            }
+        }
+
+        function loadSampleData() {
+            const container = document.getElementById('documents-container');
+            container.innerHTML = ''; // Clear existing
+
+            // Sample Company Profile
+            const profileDoc = document.createElement('div');
+            profileDoc.className = 'document-input';
+            profileDoc.innerHTML = `
+                <label>Document Name:</label>
+                <input type="text" class="doc-name" value="Company Profile (A)">
+                
+                <label>Type Hint (optional):</label>
+                <select class="doc-type">
+                    <option value="">Auto-detect</option>
+                    <option value="profile" selected>Company Profile</option>
+                    <option value="past_performance">Past Performance</option>
+                    <option value="pricing">Pricing Sheet</option>
+                </select>
+                
+                <label>Document Text:</label>
+                <textarea class="doc-text">Acme Robotics LLC
+UEI: ABC123DEF456
+DUNS: 123456789
+NAICS: 541511, 541512
+POC: Jane Smith, jane@acme.co, (415) 555-0100
+Address: 444 West Lake Street, Suite 1700, Chicago, IL 60606
+SAM.gov: registered</textarea>
+            `;
+
+            // Sample Past Performance
+            const ppDoc = document.createElement('div');
+            ppDoc.className = 'document-input';
+            ppDoc.innerHTML = `
+                <label>Document Name:</label>
+                <input type="text" class="doc-name" value="Past Performance Records">
+                
+                <label>Type Hint (optional):</label>
+                <select class="doc-type">
+                    <option value="">Auto-detect</option>
+                    <option value="profile">Company Profile</option>
+                    <option value="past_performance" selected>Past Performance</option>
+                    <option value="pricing">Pricing Sheet</option>
+                </select>
+                
+                <label>Document Text:</label>
+                <textarea class="doc-text">Past Performance (PP-1):
+Customer: City of Palo Verde
+Contract: Website modernization
+Value: $18,000
+Period: 07/2023 - 03/2024
+Contact: John Roe, cio@pverde.gov
+
+Past Performance (PP-2):
+Customer: State of Fremont
+Contract: Data migration & support
+Value: $82,500
+Period: 10/2022 - 02/2024
+Contact: sarah.lee@fremont.gov</textarea>
+            `;
+
+            // Sample Pricing
+            const pricingDoc = document.createElement('div');
+            pricingDoc.className = 'document-input';
+            pricingDoc.innerHTML = `
+                <label>Document Name:</label>
+                <input type="text" class="doc-name" value="Pricing Sheet">
+                
+                <label>Type Hint (optional):</label>
+                <select class="doc-type">
+                    <option value="">Auto-detect</option>
+                    <option value="profile">Company Profile</option>
+                    <option value="past_performance">Past Performance</option>
+                    <option value="pricing" selected>Pricing Sheet</option>
+                </select>
+                
+                <label>Document Text:</label>
+                <textarea class="doc-text">Labor Category, Rate, Unit
+Senior Developer, 185, Hour
+Project Manager, 165, Hour</textarea>
+            `;
+
+            container.appendChild(profileDoc);
+            container.appendChild(ppDoc);
+            container.appendChild(pricingDoc);
+            
+            documentCount = 3;
+        }
+
+        async function ingestDocuments() {
+            const ingestBtn = document.getElementById('ingest-btn');
+            const analyzeBtn = document.getElementById('analyze-btn');
+            const resultsContent = document.getElementById('results-content');
+            
+            ingestBtn.disabled = true;
+            analyzeBtn.disabled = true;
+            resultsContent.innerHTML = '<div class="loading">Ingesting documents...</div>';
+
+            try {
+                // Collect documents
+                const documents = [];
+                const docInputs = document.querySelectorAll('.document-input');
+                
+                for (const docInput of docInputs) {
+                    const name = docInput.querySelector('.doc-name').value;
+                    const typeHint = docInput.querySelector('.doc-type').value;
+                    const text = docInput.querySelector('.doc-text').value;
+                    
+                    if (name && text) {
+                        const doc = { name, text };
+                        if (typeHint) doc.type_hint = typeHint;
+                        documents.push(doc);
+                    }
+                }
+
+                if (documents.length === 0) {
+                    throw new Error('Please add at least one document with name and content');
+                }
+
+                const response = await fetch('/ingest', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ documents })
+                });
+
+                if (!response.ok) {
+                    const error = await response.json();
+                    throw new Error(error.detail || 'Ingestion failed');
+                }
+
+                const result = await response.json();
+                currentRequestId = result.request_id;
+
+                // Display ingestion results
+                let html = '<div class="success">✅ Documents ingested successfully!</div>';
+                html += '<div class="results-section"><h3>📋 Document Summaries</h3>';
+                
+                result.doc_summaries.forEach(summary => {
+                    html += `
+                        <div class="checklist-item">
+                            <strong>${summary.name}</strong> 
+                            <span class="status-badge ${summary.confidence > 0.7 ? 'passed' : 'failed'}">
+                                ${summary.type} (${(summary.confidence * 100).toFixed(0)}%)
+                            </span>
+                            <div class="citation">
+                                PII Redacted: ${summary.extracted_fields.emails?.length || 0} emails, 
+                                ${summary.extracted_fields.phones?.length || 0} phones
+                            </div>
+                        </div>
+                    `;
+                });
+                
+                html += '</div>';
+                resultsContent.innerHTML = html;
+                analyzeBtn.disabled = false;
+
+            } catch (error) {
+                resultsContent.innerHTML = `<div class="error">❌ Error: ${error.message}</div>`;
+            } finally {
+                ingestBtn.disabled = false;
+            }
+        }
+
+        async function analyzeDocuments() {
+            const analyzeBtn = document.getElementById('analyze-btn');
+            const resultsContent = document.getElementById('results-content');
+            
+            analyzeBtn.disabled = true;
+            resultsContent.innerHTML = '<div class="loading">Analyzing documents and checking compliance...</div>';
+
+            try {
+                const url = currentRequestId ? `/analyze?request_id=${currentRequestId}` : '/analyze';
+                const response = await fetch(url, { method: 'POST' });
+
+                if (!response.ok) {
+                    const error = await response.json();
+                    throw new Error(error.detail || 'Analysis failed');
+                }
+
+                const result = await response.json();
+                displayAnalysisResults(result);
+
+            } catch (error) {
+                resultsContent.innerHTML = `<div class="error">❌ Error: ${error.message}</div>`;
+            } finally {
+                analyzeBtn.disabled = false;
+            }
+        }
+
+        function displayAnalysisResults(result) {
+            const resultsContent = document.getElementById('results-content');
+            
+            let html = `<div class="success">✅ Analysis completed!</div>`;
+            
+            // Compliance Checklist
+            html += `<div class="results-section">
+                <h3>📋 Compliance Checklist</h3>
+                <div class="checklist-item ${result.checklist.required_ok ? 'passed' : 'failed'}">
+                    <strong>Overall Status:</strong> 
+                    <span class="status-badge ${result.checklist.required_ok ? 'passed' : 'failed'}">
+                        ${result.checklist.required_ok ? 'COMPLIANT' : 'NON-COMPLIANT'}
+                    </span>
+                </div>`;
+
+            result.checklist.items.forEach(item => {
+                html += `
+                    <div class="checklist-item ${item.status ? 'passed' : 'failed'}">
+                        <strong>${item.rule_id}: ${item.requirement}</strong>
+                        <span class="status-badge ${item.status ? 'passed' : 'failed'}">
+                            ${item.status ? 'PASS' : 'FAIL'}
+                        </span>
+                        ${item.evidence ? `<div class="citation">Evidence: ${item.evidence}</div>` : ''}
+                        ${item.problems.length > 0 ? `<div class="citation">Issues: ${item.problems.join(', ')}</div>` : ''}
+                    </div>
+                `;
+            });
+            html += '</div>';
+
+            // Extracted Fields
+            html += `<div class="results-section">
+                <h3>📝 Extracted Fields</h3>
+                <div class="checklist-item">
+                    <strong>Company:</strong> ${result.parsed.company_name || 'Not found'}<br>
+                    <strong>UEI:</strong> ${result.parsed.uei || 'Missing'}<br>
+                    <strong>DUNS:</strong> ${result.parsed.duns || 'Missing'}<br>
+                    <strong>NAICS:</strong> ${result.parsed.naics_codes?.join(', ') || 'None'}<br>
+                    <strong>SIN:</strong> ${result.parsed.sin_codes?.join(', ') || 'None'}<br>
+                    <strong>Past Performances:</strong> ${result.parsed.past_performances?.length || 0}<br>
+                    <strong>Labor Categories:</strong> ${result.parsed.labor_categories?.length || 0}
+                </div>
+            </div>`;
+
+            // Negotiation Brief
+            html += `<div class="results-section">
+                <h3>💼 Negotiation Brief</h3>
+                <div class="checklist-item">
+                    <pre style="white-space: pre-wrap; font-family: inherit;">${result.brief}</pre>
+                </div>
+            </div>`;
+
+            // Client Email
+            html += `<div class="results-section">
+                <h3>📧 Client Email Draft</h3>
+                <div class="checklist-item">
+                    <pre style="white-space: pre-wrap; font-family: inherit;">${result.client_email}</pre>
+                </div>
+            </div>`;
+
+            // Rule Citations
+            html += `<div class="results-section">
+                <h3>📚 Rule Citations</h3>`;
+            result.citations.forEach(citation => {
+                html += `
+                    <div class="checklist-item">
+                        <strong>${citation.rule_id}:</strong> ${citation.chunk}
+                    </div>
+                `;
+            });
+            html += '</div>';
+
+            resultsContent.innerHTML = html;
+        }
+    </script>
+</body>
+</html>

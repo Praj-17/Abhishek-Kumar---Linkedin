@@ -1,0 +1,15 @@
+fastapi
+uvicorn[standard]
+openai
+pydantic
+python-multipart
+jinja2
+aiofiles
+numpy
+scikit-learn
+python-dotenv
+pytest
+pytest-asyncio
+httpx
+loguru
+pydantic_settings
