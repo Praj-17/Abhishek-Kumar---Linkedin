@@ -33,6 +33,9 @@ class Settings(BaseSettings):
     chunk_overlap: int = 50
     max_chunks_to_retrieve: int = 5
     
+    # Rule Pack Configuration
+    enable_pricing_pack_v2: bool = False  # Enable advanced pricing rules (P1-P5)
+    
     model_config = ConfigDict(
         env_file=".env",
         case_sensitive=False

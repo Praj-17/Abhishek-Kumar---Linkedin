@@ -91,6 +91,8 @@ class AnalyzeResponse(BaseModel):
     client_email: str = Field(..., description="Client email draft")
     citations: List[RuleCitation] = Field(..., description="RAG rule citations")
     request_id: str
+    rule_pack_version: str = Field(default="1.0", description="Base GSA rules pack version")
+    pricing_pack_version: Optional[str] = Field(default=None, description="Pricing pack version if enabled")
 
 
 class HealthResponse(BaseModel):

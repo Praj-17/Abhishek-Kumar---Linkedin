@@ -198,13 +198,19 @@ async def analyze_documents(request_id: str = None):
         
         logger.info(f"Successfully analyzed documents for request_id: {request_id}")
         
+        # Determine version information
+        rule_pack_version = "1.0"
+        pricing_pack_version = "2.0" if settings.enable_pricing_pack_v2 else None
+        
         return AnalyzeResponse(
             parsed=extracted_fields,
             checklist=checklist,
             brief=brief,
             client_email=client_email,
             citations=citations,
-            request_id=request_id
+            request_id=request_id,
+            rule_pack_version=rule_pack_version,
+            pricing_pack_version=pricing_pack_version
         )
         
     except HTTPException:
@@ -227,6 +233,11 @@ async def list_requests():
             for req_id, data in document_store.items()
         ]
     }
+
+@app.get("/rule-packs")
+async def get_rule_packs():
+    """Get information about loaded rule packs."""
+    return gsa_rag.get_rule_pack_info()
 
 if __name__ == "__main__":
     import uvicorn

@@ -426,6 +426,7 @@ class AIService:
         status = True
         evidence = ""
         
+        # Handle base GSA rules (R1-R5)
         if rule_id == "R1":  # Identity & Registry
             requirement = "UEI (12 chars), DUNS (9 digits), active SAM.gov registration, valid POC email and phone"
             
@@ -504,6 +505,85 @@ class AIService:
             requirement = "PII must be stored in redacted form"
             # This is handled by the redaction service, so always pass
             evidence = "PII redaction applied during ingestion"
+        
+        # Handle Pricing Pack v2 rules (P1-P5)
+        elif rule_id == "P1":  # Advanced Pricing Structure
+            requirement = "Pricing must include tiered rates for different experience levels"
+            
+            # Check if labor categories have experience level tiers
+            has_tiers = False
+            tier_evidence = []
+            
+            for category in fields.labor_categories:
+                category_name = category.get('category', '').lower()
+                if any(level in category_name for level in ['junior', 'mid', 'senior', 'expert', 'sme']):
+                    has_tiers = True
+                    tier_evidence.append(category_name)
+            
+            if not has_tiers:
+                problems.append("missing_experience_tiers")
+                status = False
+            
+            evidence = f"Labor categories with tiers: {len(tier_evidence)}"
+        
+        elif rule_id == "P2":  # Volume Discount Requirements
+            requirement = "Provide volume discount tiers for contracts >$1M"
+            
+            # This would require contract value analysis - simplified for demo
+            has_volume_discounts = any(
+                'discount' in str(category.get('rate', '')).lower() 
+                for category in fields.labor_categories
+            )
+            
+            if not has_volume_discounts:
+                problems.append("missing_volume_discounts")
+                status = False
+            
+            evidence = f"Volume discount structure: {'Present' if has_volume_discounts else 'Missing'}"
+        
+        elif rule_id == "P3":  # Geographic Pricing
+            requirement = "Provide location-based pricing adjustments"
+            
+            # Check for geographic pricing indicators
+            has_geo_pricing = any(
+                any(location in str(category.get('category', '')).lower() 
+                    for location in ['conus', 'oconus', 'dc', 'nyc', 'sf', 'high-cost'])
+                for category in fields.labor_categories
+            )
+            
+            if not has_geo_pricing:
+                problems.append("missing_geographic_pricing")
+                status = False
+            
+            evidence = f"Geographic pricing: {'Present' if has_geo_pricing else 'Missing'}"
+        
+        elif rule_id == "P4":  # Subcontractor Pricing
+            requirement = "Provide subcontractor rate breakdown if applicable"
+            
+            # Check for subcontractor pricing structure
+            has_subcontractor_pricing = any(
+                'subcontractor' in str(category.get('category', '')).lower() 
+                for category in fields.labor_categories
+            )
+            
+            # For demo purposes, assume this is optional unless explicitly mentioned
+            evidence = f"Subcontractor pricing: {'Present' if has_subcontractor_pricing else 'Not specified (optional)'}"
+        
+        elif rule_id == "P5":  # Price Escalation Clauses
+            requirement = "Annual price escalation clauses within GSA limits"
+            
+            # Check for escalation clauses in pricing
+            has_escalation = any(
+                any(term in str(category.get('rate', '')).lower() 
+                    for term in ['escalation', 'cpi', 'inflation', 'annual'])
+                for category in fields.labor_categories
+            )
+            
+            if not has_escalation:
+                problems.append("missing_escalation_clauses")
+                status = False
+            
+            evidence = f"Price escalation: {'Present' if has_escalation else 'Missing'}"
         
         item = ChecklistItem(
             rule_id=rule_id,
