@@ -6,6 +6,7 @@ import numpy as np
 from openai import OpenAI
 from sklearn.metrics.pairwise import cosine_similarity
 from loguru import logger
+from typing import Any
 from config.settings import get_settings
 
 
